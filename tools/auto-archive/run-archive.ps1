@@ -44,7 +44,12 @@ $Arguments = @(
 )
 if (Test-Path $SeedFile) {
     $Arguments += @("--seed-file", $SeedFile)
-    Write-Host "Da tim thay seed HTML: $SeedFile" -ForegroundColor Green
+    Write-Host "Da tim thay seed HTML chinh: $SeedFile" -ForegroundColor Green
+}
+$ImageIndex = Join-Path $RepoRoot "assets\list-hinh-anh.html"
+if (Test-Path $ImageIndex) {
+    $Arguments += @("--seed-file-extra", $ImageIndex)
+    Write-Host "Da tim thay danh sach thu vien anh: $ImageIndex" -ForegroundColor Green
 }
 & $Python @Arguments
 if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 130) {
