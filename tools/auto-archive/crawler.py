@@ -32,9 +32,24 @@ ASSET_EXTS = IMAGE_EXTS | {
 }
 CSS_URL_RE = re.compile(r"""url\(\s*(['"]?)(.*?)\1\s*\)""", re.I)
 CSS_IMPORT_RE = re.compile(r"""@import\s+(?:url\()?\s*(['"])(.*?)\1\s*\)?""", re.I)
+TXT_URL_RE = re.compile(r"""https?://[^\s"'<>]+""", re.I)
 TRACKING_KEYS = {"fbclid", "gclid", "m"}
-IMAGE_HINT_RE = re.compile(r"(hinh|ảnh|anh|photo|image|gallery|album)", re.I)
+IMAGE_HINT_RE = re.compile(r"(hinh|ảnh|anh|photo|image|gallery|album|girl-xinh|thuy-top)", re.I)
 URL_ATTRS = ("src", "data-src", "data-original", "data-lazy-src", "data-url", "poster")
+IMAGE_PAGE_SEEDS = (
+    "/2018/09/list-hinh-anh.html",
+    "/2018/09/girl-xinh-8x.html",
+    "/2018/09/girl-xinh-8x-phan-2.html",
+    "/2018/09/girl-xinh-8x-phan-3.html",
+    "/2018/09/girl-xinh-8x-phan-4.html",
+    "/2018/09/girl-xinh-8x-phan-5.html",
+    "/2018/09/girl-xinh-8x-phan-6.html",
+    "/2018/09/hinhgaivn.html",
+    "/2018/09/girlxinh2.html",
+    "/2018/09/girlxinh2_22.html",
+    "/2018/09/thuy-top.html",
+    "/2018/09/hinhaogiac.html",
+)
 
 
 def utc_now() -> str:
@@ -171,30 +186,33 @@ class ArchiveCrawler:
         self.counter += 1
         heapq.heappush(self.pages, (priority, self.counter, url, referrer))
 
-    def push_asset(self, url: str, referrer: str = "") -> None:
+    def push_asset(self, url: str, referrer: str = "", image_hint: bool = False) -> None:
         url = normalize_url(url)
-        if not url or url in self.asset_seen or not looks_like_asset(url):
+        if not url or url in self.asset_seen:
+            return
+        if not looks_like_asset(url) and not image_hint:
             return
         self.asset_seen.add(url)
         self.counter += 1
         item = (self.counter, url, referrer)
-        if suffix_of(url) in IMAGE_EXTS:
+        if image_hint or suffix_of(url) in IMAGE_EXTS:
             heapq.heappush(self.images, item)
         else:
             heapq.heappush(self.other_assets, item)
 
-    def add_reference(self, raw: str, base: str, referrer: str, label: str = "") -> None:
+    def add_reference(self, raw: str, base: str, referrer: str, label: str = "",
+                      force_asset: bool = False, image_hint: bool = False) -> None:
         url = normalize_url(raw, base)
         if not url:
             return
         if is_internal(url, self.root_host):
-            if looks_like_asset(url):
-                self.push_asset(url, referrer)
+            if force_asset or looks_like_asset(url):
+                self.push_asset(url, referrer, image_hint=image_hint)
             else:
                 self.push_page(url, referrer, label)
-        elif looks_like_asset(url):
-            # External resources are fetched only when directly referenced by a source page.
-            self.push_asset(url, referrer)
+        elif force_asset or looks_like_asset(url):
+            # External files are fetched only when directly referenced by an archived page.
+            self.push_asset(url, referrer, image_hint=image_hint)
 
     def seed(self) -> None:
         self.push_page(self.root_url, label="homepage")
@@ -210,20 +228,32 @@ class ArchiveCrawler:
         ):
             self.push_page(urljoin(origin, path), label=label)
 
+        # The image-library links were recovered from the preserved CMS 2.1 source.
+        for path in IMAGE_PAGE_SEEDS:
+            self.push_page(urljoin(origin, path), label="Thu vien hinh anh")
+
+        seed_files = []
         if self.args.seed_file:
-            seed_file = Path(self.args.seed_file).expanduser()
-            if seed_file.exists():
-                try:
-                    raw = seed_file.read_text(encoding="utf-8", errors="replace")
-                    match = re.search(r"saved from url=\(\d+\)(https?://[^\s\"']+)", raw, re.I)
-                    seed_base = normalize_url(match.group(1)) if match else self.root_url
-                    soup = BeautifulSoup(raw, "html.parser")
-                    for tag in soup.find_all(["a", "area", "img", "source", "iframe", "script", "link"]):
-                        value = tag.get("href") or tag.get("src") or tag.get("data-src")
-                        if value:
-                            self.add_reference(str(value), seed_base or self.root_url, str(seed_file), tag.get_text(" ", strip=True))
-                except OSError as exc:
-                    print(f"[WARN] Không đọc được seed file: {exc}")
+            seed_files.append(Path(self.args.seed_file).expanduser())
+        if self.args.seed_file_extra:
+            seed_files.append(Path(self.args.seed_file_extra).expanduser())
+        for seed_file in seed_files:
+            if not seed_file.exists():
+                continue
+            try:
+                raw = seed_file.read_text(encoding="utf-8", errors="replace")
+                match = re.search(r"saved from url=\(\d+\)(https?://[^\s\"']+)", raw, re.I)
+                seed_base = normalize_url(match.group(1)) if match else self.root_url
+                soup = BeautifulSoup(raw, "html.parser")
+                for tag in soup.find_all(["a", "area", "img", "source", "iframe", "script", "link"]):
+                    value = tag.get("href") or tag.get("src") or tag.get("data-src")
+                    if value:
+                        label = tag.get_text(" ", strip=True)
+                        is_img = tag.name in {"img", "source"}
+                        self.add_reference(str(value), seed_base or self.root_url, str(seed_file),
+                                           label, force_asset=is_img, image_hint=is_img)
+            except OSError as exc:
+                print(f"[WARN] Không đọc được seed file {seed_file}: {exc}")
 
     def existing_record(self, url: str):
         return self.db.execute(
@@ -280,6 +310,8 @@ class ArchiveCrawler:
                 mime = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
                 if kind == "page" and not ("text/html" in mime or "xml" in mime or not mime):
                     raise RuntimeError(f"Không phải HTML/XML: {mime or 'unknown'}")
+                if kind == "asset" and ("text/html" in mime or "application/xhtml" in mime):
+                    raise RuntimeError("URL tài nguyên trả về HTML thay vì file media/CSS/JS.")
                 limit = self.args.max_file_mb * 1024 * 1024
                 declared = response.headers.get("Content-Length")
                 if declared and int(declared) > limit:
@@ -318,36 +350,99 @@ class ArchiveCrawler:
         for match in CSS_URL_RE.finditer(text):
             value = match.group(2).strip().strip("\"'")
             if value and not value.startswith("#"):
-                self.add_reference(value, base_url, referrer)
+                self.add_reference(value, base_url, referrer, force_asset=True)
         for match in CSS_IMPORT_RE.finditer(text):
-            self.add_reference(match.group(2).strip(), base_url, referrer)
+            self.add_reference(match.group(2).strip(), base_url, referrer, force_asset=True)
+
+    def parse_text_manifest(self, body: bytes, base_url: str, referrer: str) -> None:
+        text = body.decode("utf-8-sig", errors="replace")
+        # Some old image libraries used plain TXT files containing image URLs or HTML snippets.
+        soup = BeautifulSoup(text, "html.parser")
+        for tag in soup.find_all(["img", "source"]):
+            for attr in ("src", "data-src", "data-original", "href"):
+                value = tag.get(attr)
+                if value:
+                    self.add_reference(str(value), base_url, referrer, force_asset=True, image_hint=True)
+        for match in TXT_URL_RE.finditer(text):
+            candidate = match.group(0).rstrip("),.;]")
+            if suffix_of(candidate) in IMAGE_EXTS:
+                self.add_reference(candidate, base_url, referrer, force_asset=True, image_hint=True)
 
     def parse_document(self, body: bytes, mime: str, page_url: str) -> None:
         decoded = body.decode("utf-8", errors="replace")
         if "xml" in (mime or "") or urlsplit(page_url).path.lower().endswith(".xml"):
             soup = BeautifulSoup(decoded, "xml")
-            for tag in soup.find_all(["loc", "link"]):
-                value = tag.get("href") or tag.get_text(strip=True)
+            for tag in soup.find_all(["loc", "link", "entry"]):
+                value = tag.get("href") or tag.find("link")
+                if hasattr(value, "get"):
+                    value = value.get("href")
+                if not value:
+                    value = tag.get_text(strip=True)
                 if value:
-                    self.add_reference(value, page_url, page_url, "Blogger feed or sitemap")
+                    self.add_reference(str(value), page_url, page_url, "Blogger feed or sitemap")
+            for tag in soup.find_all("content"):
+                self.parse_document(str(tag.get_text()).encode("utf-8"), "text/html", page_url)
             return
 
         soup = BeautifulSoup(decoded, "html.parser")
         for tag in soup.find_all(True):
             label = tag.get_text(" ", strip=True)[:100] if tag.name in {"a", "area"} else ""
-            for attr in URL_ATTRS + ("href", "data-href"):
-                value = tag.get(attr)
+            if tag.name in {"img", "source"}:
+                for attr in URL_ATTRS + ("srcset", "data-srcset"):
+                    value = tag.get(attr)
+                    if not value:
+                        continue
+                    if attr in {"srcset", "data-srcset"}:
+                        for candidate in str(value).split(","):
+                            parts = candidate.strip().split()
+                            if parts:
+                                self.add_reference(parts[0], page_url, page_url, label,
+                                                   force_asset=True, image_hint=True)
+                    else:
+                        self.add_reference(str(value), page_url, page_url, label,
+                                           force_asset=True, image_hint=True)
+            elif tag.name in {"video", "audio", "track", "embed", "object"}:
+                for attr in ("src", "data", "poster"):
+                    value = tag.get(attr)
+                    if value:
+                        self.add_reference(str(value), page_url, page_url, label,
+                                           force_asset=True, image_hint=(attr == "poster"))
+            elif tag.name == "script":
+                value = tag.get("src")
+                if value:
+                    self.add_reference(str(value), page_url, page_url, label, force_asset=True)
+            elif tag.name == "link":
+                value = tag.get("href")
+                rel = " ".join(tag.get("rel", [])).lower()
+                if value and any(token in rel for token in ("stylesheet", "icon", "preload", "manifest")):
+                    self.add_reference(str(value), page_url, page_url, label,
+                                       force_asset=True, image_hint=("icon" in rel))
+            elif tag.name in {"a", "area"}:
+                value = tag.get("href")
                 if value:
                     self.add_reference(str(value), page_url, page_url, label)
+            elif tag.name == "iframe":
+                value = tag.get("src")
+                if value and is_internal(normalize_url(str(value), page_url) or "", self.root_host):
+                    self.add_reference(str(value), page_url, page_url, label)
+
             for attr in ("srcset", "data-srcset"):
                 value = tag.get(attr)
-                if value:
+                if value and tag.name not in {"img", "source"}:
                     for candidate in str(value).split(","):
-                        piece = candidate.strip().split(" ")[0]
-                        self.add_reference(piece, page_url, page_url, label)
+                        parts = candidate.strip().split()
+                        if parts:
+                            self.add_reference(parts[0], page_url, page_url, label)
             style = tag.get("style")
             if style:
                 self.parse_css(str(style), page_url, page_url)
+            if tag.name == "meta":
+                prop = (tag.get("property") or tag.get("name") or "").lower()
+                content = tag.get("content")
+                if content and prop in {"og:image", "og:image:url", "twitter:image", "twitter:image:src"}:
+                    self.add_reference(str(content), page_url, page_url, "social preview image",
+                                       force_asset=True, image_hint=True)
+
         for style_tag in soup.find_all("style"):
             self.parse_css(style_tag.get_text(" ", strip=False), page_url, page_url)
 
@@ -373,6 +468,8 @@ class ArchiveCrawler:
             base_url = row[2] or url
             if "css" in mime or suffix_of(url) == ".css":
                 self.parse_css(source.read_text(encoding="utf-8", errors="replace"), base_url, url)
+            elif suffix_of(url) == ".txt" or "text/plain" in mime:
+                self.parse_text_manifest(source.read_bytes(), base_url, url)
             return
         body, mime, _ = self.download(url, "asset", referrer)
         if body is None:
@@ -380,13 +477,19 @@ class ArchiveCrawler:
         self.asset_count += 1
         if "css" in mime or suffix_of(url) == ".css":
             self.parse_css(body.decode("utf-8", errors="replace"), url, url)
+        elif suffix_of(url) == ".txt" or "text/plain" in mime:
+            self.parse_text_manifest(body, url, url)
 
     def run(self) -> None:
         self.seed()
         print(f"[START] Domain trang HTML: {self.root_host}")
         print("[START] Ưu tiên cao nhất: trang thư viện ảnh, ảnh và GIF.")
         while self.pages or self.images or self.other_assets:
-            if self.images and self.asset_count < self.args.max_assets:
+            # Visit image/gallery seed pages before downloading their discovered photos.
+            if self.pages and self.pages[0][0] == 0 and self.page_count < self.args.max_pages:
+                _, _, url, ref = heapq.heappop(self.pages)
+                self.crawl_page(url, ref)
+            elif self.images and self.asset_count < self.args.max_assets:
                 _, url, ref = heapq.heappop(self.images)
                 self.crawl_asset(url, ref)
             elif self.pages and self.page_count < self.args.max_pages:
@@ -556,6 +659,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Khang Auto Archive Engine – image-first public-site preservation")
     parser.add_argument("--start-url", default="https://webngayxua.blogspot.com/")
     parser.add_argument("--seed-file", default="")
+    parser.add_argument("--seed-file-extra", default="")
     parser.add_argument("--output", default=r"D:\KHANG-ARCHIVE\WebNgayXua")
     parser.add_argument("--delay", type=float, default=1.2)
     parser.add_argument("--max-pages", type=int, default=10000)
