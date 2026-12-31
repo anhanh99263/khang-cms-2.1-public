@@ -9,6 +9,27 @@ document.getElementById('themeBtn').addEventListener('click',()=>document.body.c
 document.getElementById('menuToggle').addEventListener('click',()=>{document.getElementById('sidebar').classList.toggle('open');document.querySelector('.navinner').classList.toggle('menu-open');});
 
 
+
+
+const backgroundMusic=document.getElementById('backgroundMusic');
+const musicToggle=document.getElementById('musicToggle');
+if(backgroundMusic&&musicToggle){
+  backgroundMusic.volume=.45;
+  const setMusicState=(playing)=>{
+    musicToggle.setAttribute('aria-pressed',String(playing));
+    musicToggle.setAttribute('aria-label',playing?'Tắt nhạc nền':'Bật nhạc nền');
+    musicToggle.querySelector('span').textContent=playing?'Tắt nhạc nền':'Phát nhạc nền';
+    musicToggle.classList.toggle('playing',playing);
+  };
+  musicToggle.addEventListener('click',async()=>{
+    if(!backgroundMusic.paused){backgroundMusic.pause();setMusicState(false);return;}
+    try{await backgroundMusic.play();setMusicState(true);}
+    catch{musicToggle.querySelector('span').textContent='Chạm để phát nhạc';}
+  });
+  backgroundMusic.addEventListener('play',()=>setMusicState(true));
+  backgroundMusic.addEventListener('pause',()=>setMusicState(false));
+}
+
 // Lightweight animated snowfall. Pauses when the tab is hidden.
 (()=>{
   const canvas=document.getElementById('snowCanvas');
@@ -34,10 +55,3 @@ document.getElementById('menuToggle').addEventListener('click',()=>{document.get
       ctx.beginPath();ctx.arc(f.x,f.y,f.r,0,Math.PI*2);
       ctx.fillStyle=`rgba(255,255,255,${f.alpha})`;ctx.fill();
     }
-    raf=requestAnimationFrame(draw);
-  }
-  function visibility(){if(document.hidden){cancelAnimationFrame(raf);}else{cancelAnimationFrame(raf);draw();}}
-  window.addEventListener('resize',resize,{passive:true});
-  document.addEventListener('visibilitychange',visibility);
-  resize();draw();
-})();
