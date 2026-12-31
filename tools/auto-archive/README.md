@@ -5,7 +5,8 @@ The first target is the public Blogger site webngayxua.blogspot.com.
 
 ## Priorities
 
-1. Find and save image/gallery pages and directly referenced images/GIFs first.
+1. Find and save the 11 image-library album pages recovered from assets/list-hinh-anh.html, and their directly referenced images/GIFs first.
+   The legacy web111-original.html is also parsed as an extra seed, including old TXT manifests that list remote images.
 2. Crawl HTML pages on the target Blogger hostname only.
 3. Save CSS, JavaScript, fonts, audio, video, Flash/SWF, and text resources directly referenced by pages.
 4. Keep raw downloads unchanged and produce a separate offline copy with local links where possible.
@@ -39,7 +40,7 @@ To run manually from the tools\auto-archive folder:
 
     py -3 -m venv .venv
     .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-    .\.venv\Scripts\python.exe crawler.py --start-url https://webngayxua.blogspot.com/ --seed-file ..\..\web111-original.html --output D:\KHANG-ARCHIVE\WebNgayXua
+    .\.venv\Scripts\python.exe crawler.py --start-url https://webngayxua.blogspot.com/ --seed-file ..\..\web111-original.html --seed-file-extra ..\..\assets\list-hinh-anh.html --output D:\KHANG-ARCHIVE\WebNgayXua
 
 If the source file is not present locally, omit --seed-file; the crawler still discovers URLs from the public home page, Blogger feed, sitemap, and pages it can reach.
 
